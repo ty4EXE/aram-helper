@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-server/
+release/
+native-shell/bin/
+native-shell/obj/
+*.user
+*.suo
+.vs/
+.env
+.env.local
+.DS_Store
+Thumbs.db
