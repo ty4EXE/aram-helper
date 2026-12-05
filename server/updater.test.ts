@@ -13,7 +13,7 @@ describe("GitHub Releases Updater", () => {
   it("picks lightweight update zip when bundled runtime exists and full portable zip otherwise", () => {
     const rawRelease = {
       tag_name: "v0.2.0",
-      html_url: "https://github.com/wongtinyautinyau/aram-helper/releases/tag/v0.2.0",
+      html_url: "https://github.com/ty4EXE/aram-helper/releases/tag/v0.2.0",
       body: "新增 OP.GG 增幅統計與一鍵更新功能",
       assets: [
         {

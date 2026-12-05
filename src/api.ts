@@ -47,7 +47,7 @@ export function createOfflineFallbackState(): AppStatePayload {
       tagName: null,
       hasUpdate: false,
       state: "idle",
-      releaseUrl: "https://github.com/wongtinyautinyau/aram-helper/releases",
+      releaseUrl: "https://github.com/ty4EXE/aram-helper/releases",
       downloadUrl: null,
       assetName: null,
       assetSizeBytes: null,

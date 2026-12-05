@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppUpdateStatus } from "../shared/types.js";
 
-export const GITHUB_REPO_OWNER = "wongtinyautinyau";
+export const GITHUB_REPO_OWNER = "ty4EXE";
 export const GITHUB_REPO_NAME = "aram-helper";
 export const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`;
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;

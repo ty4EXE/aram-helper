@@ -8,6 +8,20 @@ $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $projectRoot
 
+# Enforce personal ty4EXE credential from Git Credential Manager so work accounts are never used
+$credLines = "protocol=https`nhost=github.com`n" | git credential-manager get
+$pwLine = $credLines | Where-Object { $_ -like "password=*" } | Select-Object -First 1
+$prevGhToken = $env:GH_TOKEN
+if ($pwLine) {
+    $env:GH_TOKEN = $pwLine.Substring(9).Trim()
+}
+
+$ghUser = (gh api user --jq '.login' 2>$null)
+if ($ghUser -ne "ty4EXE") {
+    $env:GH_TOKEN = $prevGhToken
+    throw "GitHub 憑證並非個人帳號 ty4EXE（目前偵測：$ghUser），已中止發佈。"
+}
+
 $pkgPath = Join-Path $projectRoot "package.json"
 $pkgRaw = Get-Content $pkgPath -Raw
 $pkgObj = $pkgRaw | ConvertFrom-Json
@@ -59,12 +73,17 @@ if (-not $existingTag) {
 }
 
 Write-Host "[5/5] Publishing GitHub Release $tag..."
-$existingRel = gh release view $tag 2>&1
-if ($LASTEXITCODE -eq 0) {
-    gh release upload $tag $fullZip $updateZip --clobber
-    gh release edit $tag --title "ARAM Helper $tag" --notes $Notes
-} else {
-    gh release create $tag $fullZip $updateZip --title "ARAM Helper $tag" --notes $Notes
+try {
+    $existingRel = gh release view $tag -R ty4EXE/aram-helper 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        gh release upload $tag $fullZip $updateZip -R ty4EXE/aram-helper --clobber
+        gh release edit $tag -R ty4EXE/aram-helper --title "ARAM Helper $tag" --notes $Notes
+    } else {
+        gh release create $tag $fullZip $updateZip -R ty4EXE/aram-helper --title "ARAM Helper $tag" --notes $Notes
+    }
+}
+finally {
+    $env:GH_TOKEN = $prevGhToken
 }
 
 Write-Host "Release $tag published successfully!"
