@@ -74,13 +74,18 @@ if (-not $existingTag) {
 
 Write-Host "[5/5] Publishing GitHub Release $tag..."
 try {
-    $existingRel = gh release view $tag -R ty4EXE/aram-helper 2>&1
-    if ($LASTEXITCODE -eq 0) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $null = gh release view $tag -R ty4EXE/aram-helper 2>$null
+    $relExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if ($relExists) {
         gh release upload $tag $fullZip $updateZip -R ty4EXE/aram-helper --clobber
         gh release edit $tag -R ty4EXE/aram-helper --title "ARAM Helper $tag" --notes $Notes
     } else {
         gh release create $tag $fullZip $updateZip -R ty4EXE/aram-helper --title "ARAM Helper $tag" --notes $Notes
     }
+    if ($LASTEXITCODE -ne 0) { throw "GitHub release command failed with exit code $LASTEXITCODE" }
 }
 finally {
     $env:GH_TOKEN = $prevGhToken
