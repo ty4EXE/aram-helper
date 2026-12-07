@@ -13,6 +13,7 @@ import type {
 } from "../shared/types.js";
 import { DEFAULT_SETTINGS, DataRepository } from "./data/index.js";
 import {
+  BUILD_QUEST_SPECS,
   buildChampSelectRecommendation,
   buildInGameRecommendation,
   buildRiotItemSet,
@@ -87,6 +88,7 @@ class AramHelperServer {
   private settings: AppSettings = { ...DEFAULT_SETTINGS };
   private simulationMode: SimulationMode = "live";
   private preferredVariantId: string | null = null;
+  private activeQuestIds: string[] = [];
   private lastChampSelectChampId = 0;
   private lastSyncedItemSetKey = "";
   private lastSyncedItemSetResult: { ok: boolean; messageZh: string } | null = null;
@@ -332,6 +334,7 @@ class AramHelperServer {
         if (csSession.myChampionId !== this.lastChampSelectChampId) {
           this.lastChampSelectChampId = csSession.myChampionId;
           this.preferredVariantId = null;
+          this.activeQuestIds = [];
           this.lastSyncedItemSetResult = null;
         }
         this.lastChampSelectSession = csSession;
@@ -400,6 +403,7 @@ class AramHelperServer {
     // Lobby / Matchmaking / ReadyCheck / None / EndOfGame
     this.lastChampSelectSession = null;
     this.lastLiveSnapshot = null;
+    this.activeQuestIds = [];
     const isLobbyPhase =
       gameflowPhase === "Lobby" ||
       gameflowPhase === "Matchmaking" ||
@@ -494,6 +498,7 @@ class AramHelperServer {
       getBalance: (id) => this.repo.getAramBalance(id),
       opggData: opgg,
       preferredVariantId: this.preferredVariantId,
+      activeQuestIds: this.activeQuestIds,
     });
 
     const wasInProgress = this.prevLivePhase === "InProgress";
@@ -577,7 +582,8 @@ class AramHelperServer {
         this.repo.getStaticData(),
         (id) => this.repo.getAramBalance(id),
         (id) => this.repo.getOpggData(id),
-        this.preferredVariantId
+        this.preferredVariantId,
+        this.activeQuestIds
       );
       this.state = {
         ...this.state,
@@ -752,11 +758,72 @@ class AramHelperServer {
       return;
     }
 
+    if (urlPath === "/api/cycle-variant" && method === "POST") {
+      const holder = this.state.inGame ?? this.state.champSelect;
+      if (!holder) {
+        this.sendJson(res, 200, {
+          ok: false,
+          messageZh: "請先進入選角、對局或模擬模式再切換流派",
+          state: this.state,
+        });
+        return;
+      }
+      if (holder.variants.length <= 1) {
+        this.sendJson(res, 200, {
+          ok: false,
+          messageZh: "此英雄目前僅有 1 套推薦流派",
+          state: this.state,
+        });
+        return;
+      }
+      const curIdx = holder.variants.findIndex((v) => v.id === holder.activeVariantId);
+      const nextIdx = curIdx >= 0 ? (curIdx + 1) % holder.variants.length : 0;
+      const nextVariant = holder.variants[nextIdx];
+      this.preferredVariantId = nextVariant.id;
+      await this.recomputeActiveState();
+      this.sendJson(res, 200, {
+        ok: true,
+        variant: nextVariant,
+        messageZh: `已切換出裝流派：${nextVariant.labelZh}`,
+        state: this.state,
+      });
+      return;
+    }
+
+    if (urlPath === "/api/quests/toggle" && method === "POST") {
+      const questId = typeof body.questId === "string" ? body.questId.trim() : "";
+      const valid = BUILD_QUEST_SPECS.some((q) => q.id === questId);
+      if (!valid) {
+        this.sendJson(res, 400, { ok: false, messageZh: "無效的任務增幅 ID", state: this.state });
+        return;
+      }
+      const explicitEnabled = typeof body.enabled === "boolean" ? body.enabled : null;
+      const hasIt = this.activeQuestIds.includes(questId);
+      const nextEnabled = explicitEnabled ?? !hasIt;
+      if (nextEnabled && !hasIt) {
+        this.activeQuestIds = [...this.activeQuestIds, questId];
+      } else if (!nextEnabled && hasIt) {
+        this.activeQuestIds = this.activeQuestIds.filter((id) => id !== questId);
+      }
+      await this.recomputeActiveState();
+      const spec = BUILD_QUEST_SPECS.find((q) => q.id === questId);
+      this.sendJson(res, 200, {
+        ok: true,
+        activeQuestIds: this.activeQuestIds,
+        messageZh: nextEnabled
+          ? `已啟用任務「${spec?.labelZh ?? questId}」出裝推薦與優先合成順序`
+          : `已取消任務「${spec?.labelZh ?? questId}」出裝調整`,
+        state: this.state,
+      });
+      return;
+    }
+
     if (urlPath === "/api/simulation" && method === "POST") {
       const mode = body.mode;
       if (mode === "live" || mode === "sim_champ_select" || mode === "sim_in_game") {
         this.simulationMode = mode;
         this.preferredVariantId = null;
+        this.activeQuestIds = [];
         this.state.simulationMode = mode;
         if (mode === "live") {
           this.state.champSelect = null;
@@ -891,6 +958,11 @@ class AramHelperServer {
           patch.detailPanelHotkey.trim()
             ? patch.detailPanelHotkey.trim()
             : prev.detailPanelHotkey,
+        switchBuildHotkey:
+          typeof patch.switchBuildHotkey === "string" &&
+          patch.switchBuildHotkey.trim()
+            ? patch.switchBuildHotkey.trim()
+            : prev.switchBuildHotkey,
         autoDetectAugments:
           typeof patch.autoDetectAugments === "boolean"
             ? patch.autoDetectAugments
@@ -965,7 +1037,8 @@ class AramHelperServer {
         this.settings.gameModeHotkey !== prev.gameModeHotkey ||
         this.settings.hudInteractiveHotkey !== prev.hudInteractiveHotkey ||
         this.settings.augmentScanHotkey !== prev.augmentScanHotkey ||
-        this.settings.detailPanelHotkey !== prev.detailPanelHotkey
+        this.settings.detailPanelHotkey !== prev.detailPanelHotkey ||
+        this.settings.switchBuildHotkey !== prev.switchBuildHotkey
       ) {
         this.broadcastWindowCmd({
           action: "hotkeys",
@@ -974,6 +1047,7 @@ class AramHelperServer {
           hudInteractiveHotkey: this.settings.hudInteractiveHotkey,
           augmentScanHotkey: this.settings.augmentScanHotkey,
           detailPanelHotkey: this.settings.detailPanelHotkey,
+          switchBuildHotkey: this.settings.switchBuildHotkey,
         });
       }
       if (this.settings.autoDetectAugments !== prev.autoDetectAugments) {

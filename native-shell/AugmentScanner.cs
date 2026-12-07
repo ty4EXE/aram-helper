@@ -17,7 +17,10 @@ internal sealed class AugmentScanner : IDisposable
     private Process? _ocrProcess;
     private StreamWriter? _ocrIn;
     private StreamReader? _ocrOut;
+    private volatile bool _lastDetectedHasCards;
     private bool _disposed;
+
+    public bool LastDetectedHasCards => _lastDetectedHasCards;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -85,7 +88,7 @@ internal sealed class AugmentScanner : IDisposable
                 Path.Combine(_tempDir, "slot_4_4_hc.png"),
             };
 
-            CaptureAugmentCardSlots(bounds, paths3, paths4, hcPaths3, hcPaths4);
+            CaptureAugmentCardSlots(bounds, paths3, paths4);
 
             var allRawPaths = paths3.Concat(paths4).ToArray();
             var rawTexts = await RunOcrBatchAsync(allRawPaths, ct);
@@ -94,7 +97,8 @@ internal sealed class AugmentScanner : IDisposable
             var texts3 = rawTexts.Take(3).ToArray();
             var texts4 = rawTexts.Skip(3).Take(4).ToArray();
 
-            // Retry any weak/empty slots with high-contrast bright-text extraction when cards are present
+            // Generate high-contrast retry images ONLY when at least one card is already readable
+            // and another slot looks weak/blank (saves 7+ bitmap passes on every normal gameplay tick).
             var hcRetryPaths = new List<(int group, int index, string path)>();
             if (texts3.Any(t => CountVisibleChars(t) >= 4))
             {
@@ -102,6 +106,7 @@ internal sealed class AugmentScanner : IDisposable
                 {
                     if (CountVisibleChars(texts3[i]) < 4)
                     {
+                        CreateHighContrastCopyFromPng(paths3[i], hcPaths3[i]);
                         hcRetryPaths.Add((3, i, hcPaths3[i]));
                     }
                 }
@@ -112,6 +117,7 @@ internal sealed class AugmentScanner : IDisposable
                 {
                     if (CountVisibleChars(texts4[i]) < 4)
                     {
+                        CreateHighContrastCopyFromPng(paths4[i], hcPaths4[i]);
                         hcRetryPaths.Add((4, i, hcPaths4[i]));
                     }
                 }
@@ -149,7 +155,16 @@ internal sealed class AugmentScanner : IDisposable
             });
 
             using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-            await _http.PostAsync($"http://127.0.0.1:{_port}/api/augments/ocr", content, ct);
+            using var resp = await _http.PostAsync($"http://127.0.0.1:{_port}/api/augments/ocr", content, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                string respBody = await resp.Content.ReadAsStringAsync(ct);
+                using var doc = JsonDocument.Parse(respBody);
+                int matchedCount = doc.RootElement.TryGetProperty("matchedCount", out var mcEl) && mcEl.ValueKind == JsonValueKind.Number
+                    ? mcEl.GetInt32()
+                    : 0;
+                _lastDetectedHasCards = matchedCount >= 2;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -188,9 +203,7 @@ internal sealed class AugmentScanner : IDisposable
     private static void CaptureAugmentCardSlots(
         Rectangle screenBounds,
         string[] paths3,
-        string[] paths4,
-        string[] hcPaths3,
-        string[] hcPaths4)
+        string[] paths4)
     {
         // Central horizontal band covering 3-card and 4-card augment modals
         int bandY = screenBounds.Y + (int)Math.Round(screenBounds.Height * 0.20);
@@ -211,7 +224,7 @@ internal sealed class AugmentScanner : IDisposable
         };
         for (int i = 0; i < 3; i++)
         {
-            SaveScaledCrop(bandBmp, cols3[i].x, cols3[i].w, paths3[i], hcPaths3[i]);
+            SaveScaledCrop(bandBmp, cols3[i].x, cols3[i].w, paths3[i]);
         }
 
         // 4-card layout: 4 centered cards spanning ~7.5%..93.5%
@@ -224,7 +237,7 @@ internal sealed class AugmentScanner : IDisposable
         };
         for (int i = 0; i < 4; i++)
         {
-            SaveScaledCrop(bandBmp, cols4[i].x, cols4[i].w, paths4[i], hcPaths4[i]);
+            SaveScaledCrop(bandBmp, cols4[i].x, cols4[i].w, paths4[i]);
         }
     }
 
@@ -232,8 +245,7 @@ internal sealed class AugmentScanner : IDisposable
         Bitmap source,
         double xRatio,
         double wRatio,
-        string rawOutPath,
-        string hcOutPath)
+        string rawOutPath)
     {
         int x = Math.Clamp((int)Math.Round(source.Width * xRatio), 0, source.Width - 1);
         int w = Math.Clamp((int)Math.Round(source.Width * wRatio), 60, source.Width - x);
@@ -250,8 +262,19 @@ internal sealed class AugmentScanner : IDisposable
             g.DrawImage(source, new Rectangle(0, 0, outW, outH), new Rectangle(x, 0, w, h), GraphicsUnit.Pixel);
         }
         dst.Save(rawOutPath, ImageFormat.Png);
+    }
 
-        SaveHighContrastTextImage(dst, hcOutPath);
+    private static void CreateHighContrastCopyFromPng(string rawPath, string hcOutPath)
+    {
+        try
+        {
+            using var src = new Bitmap(rawPath);
+            SaveHighContrastTextImage(src, hcOutPath);
+        }
+        catch
+        {
+            // Ignore transient read error
+        }
     }
 
     private static void SaveHighContrastTextImage(Bitmap src, string hcOutPath)
@@ -367,6 +390,14 @@ internal sealed class AugmentScanner : IDisposable
         _ocrProcess = Process.Start(psi);
         if (_ocrProcess != null)
         {
+            try
+            {
+                _ocrProcess.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch
+            {
+                // Ignore priority elevation refusal
+            }
             _ocrIn = _ocrProcess.StandardInput;
             _ocrOut = _ocrProcess.StandardOutput;
         }

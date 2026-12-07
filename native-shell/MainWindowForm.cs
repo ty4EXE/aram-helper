@@ -201,6 +201,24 @@ internal sealed class MainWindowForm : Form
         Activate();
     }
 
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (_webViewReady && _webView.CoreWebView2 != null)
+        {
+            try
+            {
+                _webView.CoreWebView2.MemoryUsageTargetLevel = Visible
+                    ? CoreWebView2MemoryUsageTargetLevel.Normal
+                    : CoreWebView2MemoryUsageTargetLevel.Low;
+            }
+            catch
+            {
+                // Ignore if WebView2 is tearing down
+            }
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);

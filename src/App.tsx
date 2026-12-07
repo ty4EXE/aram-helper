@@ -23,6 +23,7 @@ import {
   subscribeNativeWindowState,
   subscribeStateEvents,
   syncItemSet,
+  toggleBuildQuest,
   updateSettings,
 } from "./api";
 import { AugmentPanel } from "./components/AugmentPanel";
@@ -197,6 +198,10 @@ function IdleStatusView({
           <div className="safety-hotkey-item">
             <span className="hotkey-kbd">{state.settings.detailPanelHotkey || "F4"}</span>
             <span>召喚 / 切換完整詳細面板</span>
+          </div>
+          <div className="safety-hotkey-item">
+            <span className="hotkey-kbd">{state.settings.switchBuildHotkey || "F5"}</span>
+            <span>切換出裝流派 (AD/AP/坦)</span>
           </div>
         </div>
       </section>
@@ -448,6 +453,21 @@ export function App() {
     }
   };
 
+  const handleToggleQuest = async (questId: string) => {
+    try {
+      const res = await toggleBuildQuest(questId);
+      applyServerResultState(res.state);
+      if (res.messageZh) {
+        showToast(res.messageZh, res.ok ? "info" : "error");
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "切換任務出裝失敗",
+        "error"
+      );
+    }
+  };
+
   const handleApplyRunes = async () => {
     if (!state.champSelect) return;
     setApplyingRunes(true);
@@ -614,6 +634,8 @@ export function App() {
               <AugmentPanel
                 recommendation={state.augmentRecommendation}
                 scanHotkey={state.settings.augmentScanHotkey || "F3"}
+                activeQuests={state.inGame?.activeQuests ?? []}
+                onToggleQuest={(id) => void handleToggleQuest(id)}
                 onRescan={() => void handleScanAugments()}
                 onClear={() => void handleClearAugments()}
               />
@@ -623,7 +645,9 @@ export function App() {
               <InGameView
                 data={state.inGame}
                 augmentScanHotkey={state.settings.augmentScanHotkey || "F3"}
+                switchBuildHotkey={state.settings.switchBuildHotkey || "F5"}
                 onSelectVariant={(id) => void handleSelectVariant(id)}
+                onToggleQuest={(id) => void handleToggleQuest(id)}
                 onScanAugments={() => void handleScanAugments()}
                 onSimulateAugments={() => void handleSimulateAugments()}
               />

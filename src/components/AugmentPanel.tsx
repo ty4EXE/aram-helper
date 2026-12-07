@@ -1,11 +1,15 @@
 import type {
+  ActiveBuildQuest,
   AugmentRarity,
   AugmentRecommendationPayload,
 } from "../../shared/types";
+import { matchBuildQuestId } from "../api";
 
 interface AugmentPanelProps {
   recommendation: AugmentRecommendationPayload;
   scanHotkey: string;
+  activeQuests?: ActiveBuildQuest[];
+  onToggleQuest?: (questId: string) => void;
   onRescan: () => void;
   onClear: () => void;
 }
@@ -19,9 +23,12 @@ const RARITY_ZH: Record<AugmentRarity, string> = {
 export function AugmentPanel({
   recommendation,
   scanHotkey,
+  activeQuests = [],
+  onToggleQuest,
   onRescan,
   onClear,
 }: AugmentPanelProps) {
+  const activeQuestIds = new Set(activeQuests.map((q) => q.id));
   return (
     <section
       className={`hx-card augment-panel ${recommendation.shouldReroll ? "reroll" : ""}`}
@@ -104,6 +111,21 @@ export function AugmentPanel({
             <div className="aug-reason" title={choice.reasonZh}>
               {choice.reasonZh}
             </div>
+            {(() => {
+              const qid = matchBuildQuestId(choice.augment.apiName, choice.augment.nameZh);
+              if (!qid || !onToggleQuest) return null;
+              const isSelected = activeQuestIds.has(qid);
+              return (
+                <button
+                  type="button"
+                  className={`aug-quest-btn ${isSelected ? "active" : ""}`}
+                  onClick={() => onToggleQuest(qid)}
+                  title="套用此任務的多件裝備合成優先順序"
+                >
+                  {isSelected ? "✓ 已套用任務出裝" : "選此任務 → 切換出裝"}
+                </button>
+              );
+            })()}
           </div>
         ))}
       </div>

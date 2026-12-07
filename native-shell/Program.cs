@@ -47,56 +47,46 @@ internal static class Program
 
 internal sealed class HotkeyWindow : NativeWindow, IDisposable
 {
-    private const int WhKeyboardLl = 13;
-    private const int WmKeyDown = 0x0100;
-    private const int WmKeyUp = 0x0101;
-    private const int WmSysKeyDown = 0x0104;
-    private const int WmSysKeyUp = 0x0105;
+    private const int WmHotkey = 0x0312;
 
     private const uint ModAlt = 0x0001;
     private const uint ModCtrl = 0x0002;
     private const uint ModShift = 0x0004;
     private const uint ModWin = 0x0008;
+    private const uint ModNoRepeat = 0x4000;
 
     private const int HotkeyToggleVisibility = 0x4152;
     private const int HotkeyToggleGameMode = 0x4153;
     private const int HotkeyToggleHudLock = 0x4154;
     private const int HotkeyScanAugments = 0x4155;
     private const int HotkeyOpenDetailPanel = 0x4156;
+    private const int HotkeySwitchBuild = 0x4157;
 
-    private readonly record struct HotkeyBinding(int Id, uint Modifiers, uint Vk);
-
-    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+    private static readonly int[] AllHotkeyIds =
+    {
+        HotkeyToggleVisibility,
+        HotkeyToggleGameMode,
+        HotkeyToggleHudLock,
+        HotkeyScanAugments,
+        HotkeyOpenDetailPanel,
+        HotkeySwitchBuild,
+    };
 
     public event Action? HotkeyPressed;
     public event Action? GameModeHotkeyPressed;
     public event Action? HudInteractiveHotkeyPressed;
     public event Action? AugmentScanHotkeyPressed;
     public event Action? DetailPanelHotkeyPressed;
+    public event Action? SwitchBuildHotkeyPressed;
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? lpModuleName);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
-
-    private readonly LowLevelKeyboardProc _hookProc;
-    private readonly IntPtr _hookId;
-    private readonly HashSet<uint> _downKeys = new();
-    private readonly HashSet<int> _pollDownIds = new();
     private readonly Dictionary<int, long> _lastFiredMs = new();
-    private readonly System.Windows.Forms.Timer _fallbackPollTimer;
     private readonly Control _marshalControl;
-    private volatile HotkeyBinding[] _bindings = Array.Empty<HotkeyBinding>();
 
     public HotkeyWindow()
     {
@@ -104,18 +94,9 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
         _marshalControl = new Control();
         _ = _marshalControl.Handle;
 
-        _hookProc = HookCallback;
-        using var curProc = Process.GetCurrentProcess();
-        using var curMod = curProc.MainModule;
-        IntPtr hMod = GetModuleHandle(curMod?.ModuleName);
-        _hookId = SetWindowsHookEx(WhKeyboardLl, _hookProc, hMod, 0);
-
-        UpdateHotkeys("Alt+E", "Alt+H", "F2", "F3", "F4");
-
-        // Fallback edge-triggered poll in case foreground raw-input isolates WH_KEYBOARD_LL
-        _fallbackPollTimer = new System.Windows.Forms.Timer { Interval = 55 };
-        _fallbackPollTimer.Tick += (_, _) => PollKeyStatesFallback();
-        _fallbackPollTimer.Start();
+        // Uses zero-hook Win32 RegisterHotKey (WM_HOTKEY) so global keyboard/mouse input
+        // is never intercepted or delayed inside League of Legends.
+        UpdateHotkeys("Alt+E", "Alt+H", "F2", "F3", "F4", "F5");
     }
 
     public void UpdateHotkeys(
@@ -123,79 +104,47 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
         string gameModeKey,
         string hudLockKey,
         string augmentScanKey,
-        string detailPanelKey)
+        string detailPanelKey,
+        string switchBuildKey)
     {
-        var list = new List<HotkeyBinding>(5);
-        if (TryParseHotkey(toggleKey, out uint m1, out uint k1)) list.Add(new(HotkeyToggleVisibility, m1, k1));
-        if (TryParseHotkey(gameModeKey, out uint m2, out uint k2)) list.Add(new(HotkeyToggleGameMode, m2, k2));
-        if (TryParseHotkey(hudLockKey, out uint m3, out uint k3)) list.Add(new(HotkeyToggleHudLock, m3, k3));
-        if (TryParseHotkey(augmentScanKey, out uint m4, out uint k4)) list.Add(new(HotkeyScanAugments, m4, k4));
-        if (TryParseHotkey(detailPanelKey, out uint m5, out uint k5)) list.Add(new(HotkeyOpenDetailPanel, m5, k5));
-        _bindings = list.ToArray();
+        UnregisterAll();
+
+        TryRegister(HotkeyToggleVisibility, toggleKey);
+        TryRegister(HotkeyToggleGameMode, gameModeKey);
+        TryRegister(HotkeyToggleHudLock, hudLockKey);
+        TryRegister(HotkeyScanAugments, augmentScanKey);
+        TryRegister(HotkeyOpenDetailPanel, detailPanelKey);
+        TryRegister(HotkeySwitchBuild, switchBuildKey);
     }
 
-    private static uint ReadCurrentModifiers()
+    private void UnregisterAll()
     {
-        uint mods = 0;
-        if ((GetAsyncKeyState(0x12) & 0x8000) != 0) mods |= ModAlt;
-        if ((GetAsyncKeyState(0x11) & 0x8000) != 0) mods |= ModCtrl;
-        if ((GetAsyncKeyState(0x10) & 0x8000) != 0) mods |= ModShift;
-        if (((GetAsyncKeyState(0x5B) | GetAsyncKeyState(0x5C)) & 0x8000) != 0) mods |= ModWin;
-        return mods;
-    }
-
-    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0)
+        if (Handle == IntPtr.Zero) return;
+        foreach (int id in AllHotkeyIds)
         {
-            int msg = wParam.ToInt32();
-            uint vk = (uint)Marshal.ReadInt32(lParam);
-
-            if (msg == WmKeyUp || msg == WmSysKeyUp)
-            {
-                _downKeys.Remove(vk);
-            }
-            else if (msg == WmKeyDown || msg == WmSysKeyDown)
-            {
-                if (_downKeys.Add(vk))
-                {
-                    uint mods = ReadCurrentModifiers();
-                    var bindings = _bindings;
-                    for (int i = 0; i < bindings.Length; i++)
-                    {
-                        if (bindings[i].Vk == vk && bindings[i].Modifiers == mods)
-                        {
-                            int id = bindings[i].Id;
-                            TriggerActionDebounced(id);
-                            break;
-                        }
-                    }
-                }
-            }
+            UnregisterHotKey(Handle, id);
         }
-        return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
-    private void PollKeyStatesFallback()
+    private void TryRegister(int id, string spec)
     {
-        uint mods = ReadCurrentModifiers();
-        var bindings = _bindings;
-        for (int i = 0; i < bindings.Length; i++)
+        if (Handle == IntPtr.Zero) return;
+        if (!TryParseHotkey(spec, out uint mods, out uint vk)) return;
+        if (!RegisterHotKey(Handle, id, mods | ModNoRepeat, vk))
         {
-            var b = bindings[i];
-            bool keyDown = (GetAsyncKeyState((int)b.Vk) & 0x8000) != 0 && b.Modifiers == mods;
-            if (keyDown)
-            {
-                if (_pollDownIds.Add(b.Id))
-                {
-                    TriggerActionDebounced(b.Id);
-                }
-            }
-            else
-            {
-                _pollDownIds.Remove(b.Id);
-            }
+            // Fallback without MOD_NOREPEAT for edge environments
+            RegisterHotKey(Handle, id, mods, vk);
         }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmHotkey)
+        {
+            TriggerActionDebounced(m.WParam.ToInt32());
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     private void TriggerActionDebounced(int id)
@@ -203,7 +152,7 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
         long now = Environment.TickCount64;
         lock (_lastFiredMs)
         {
-            if (_lastFiredMs.TryGetValue(id, out long prev) && now - prev < 260)
+            if (_lastFiredMs.TryGetValue(id, out long prev) && now - prev < 220)
             {
                 return;
             }
@@ -231,6 +180,9 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
                         break;
                     case HotkeyOpenDetailPanel:
                         DetailPanelHotkeyPressed?.Invoke();
+                        break;
+                    case HotkeySwitchBuild:
+                        SwitchBuildHotkeyPressed?.Invoke();
                         break;
                 }
             });
@@ -318,12 +270,7 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
 
     public void Dispose()
     {
-        _fallbackPollTimer.Stop();
-        _fallbackPollTimer.Dispose();
-        if (_hookId != IntPtr.Zero)
-        {
-            UnhookWindowsHookEx(_hookId);
-        }
+        UnregisterAll();
         _marshalControl.Dispose();
         if (Handle != IntPtr.Zero)
         {
@@ -469,6 +416,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private readonly ToolStripMenuItem _visibilityItem;
     private readonly ToolStripMenuItem _detailPanelItem;
+    private readonly ToolStripMenuItem _switchBuildItem;
     private readonly ToolStripMenuItem _gameModeItem;
     private readonly ToolStripMenuItem _hudInteractiveItem;
     private readonly ToolStripMenuItem _scanAugmentsItem;
@@ -496,6 +444,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private string _hotkeyHudInteractive = "F2";
     private string _hotkeyAugmentScan = "F3";
     private string _hotkeyDetailPanel = "F4";
+    private string _hotkeySwitchBuild = "F5";
     private string? _lastStateJson;
     private bool _disposed;
 
@@ -506,6 +455,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         _visibilityItem = new ToolStripMenuItem("顯示 / 隱藏 (Alt+E)", null, (_, _) => ToggleWindowVisibility());
         _detailPanelItem = new ToolStripMenuItem("召喚 / 切換完整詳細面板 (F4)", null, async (_, _) => await ToggleDetailPanelAsync());
+        _switchBuildItem = new ToolStripMenuItem("切換出裝流派 (F5)", null, async (_, _) => await PostSimpleAsync("/api/cycle-variant", "{}"));
         _gameModeItem = new ToolStripMenuItem("遊戲模式 HUD (Alt+H)", null, async (_, _) => await PostToggleGameModeAsync());
         _hudInteractiveItem = new ToolStripMenuItem("HUD 可觸碰與滾動 (F2)", null, async (_, _) => await PostToggleHudInteractiveAsync());
         _scanAugmentsItem = new ToolStripMenuItem("掃描增幅裝置 (F3)", null, (_, _) => _ = _augmentScanner.ScanScreenAsync(isAuto: false, _cts.Token));
@@ -516,6 +466,7 @@ internal sealed class TrayAppContext : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add(_visibilityItem);
         menu.Items.Add(_detailPanelItem);
+        menu.Items.Add(_switchBuildItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_gameModeItem);
         menu.Items.Add(_hudInteractiveItem);
@@ -552,6 +503,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _hudOverlay.LockRequested += () => _ = PostSetHudInteractiveAsync(false);
         _hudOverlay.ExitGameModeRequested += () => _ = PostSetGameModeAsync(false);
         _hudOverlay.ScanAugmentsRequested += () => _ = _augmentScanner.ScanScreenAsync(isAuto: false, _cts.Token);
+        _hudOverlay.SwitchVariantRequested += () => _ = PostSimpleAsync("/api/cycle-variant", "{}");
 
         _hotkeyWindow = new HotkeyWindow();
         _hotkeyWindow.HotkeyPressed += ToggleWindowVisibility;
@@ -559,6 +511,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _hotkeyWindow.HudInteractiveHotkeyPressed += () => _ = PostToggleHudInteractiveAsync();
         _hotkeyWindow.AugmentScanHotkeyPressed += () => _ = _augmentScanner.ScanScreenAsync(isAuto: false, _cts.Token);
         _hotkeyWindow.DetailPanelHotkeyPressed += () => _ = ToggleDetailPanelAsync();
+        _hotkeyWindow.SwitchBuildHotkeyPressed += () => _ = PostSimpleAsync("/api/cycle-variant", "{}");
         _uiMarshal = new Control();
         _ = _uiMarshal.Handle;
 
@@ -1090,6 +1043,7 @@ internal sealed class TrayAppContext : ApplicationContext
                 if (root.TryGetProperty("hudInteractiveHotkey", out var hk3)) _hotkeyHudInteractive = hk3.GetString() ?? _hotkeyHudInteractive;
                 if (root.TryGetProperty("augmentScanHotkey", out var hk4)) _hotkeyAugmentScan = hk4.GetString() ?? _hotkeyAugmentScan;
                 if (root.TryGetProperty("detailPanelHotkey", out var hk5)) _hotkeyDetailPanel = hk5.GetString() ?? _hotkeyDetailPanel;
+                if (root.TryGetProperty("switchBuildHotkey", out var hk6)) _hotkeySwitchBuild = hk6.GetString() ?? _hotkeySwitchBuild;
                 ApplyUpdatedHotkeys();
                 break;
             case "augment-config":
@@ -1196,14 +1150,15 @@ Remove-Item -Path ""{workDir}"" -Recurse -Force
 
     private void ApplyUpdatedHotkeys()
     {
-        _hotkeyWindow.UpdateHotkeys(_hotkeyToggle, _hotkeyGameMode, _hotkeyHudInteractive, _hotkeyAugmentScan, _hotkeyDetailPanel);
+        _hotkeyWindow.UpdateHotkeys(_hotkeyToggle, _hotkeyGameMode, _hotkeyHudInteractive, _hotkeyAugmentScan, _hotkeyDetailPanel, _hotkeySwitchBuild);
         _visibilityItem.Text = $"顯示 / 隱藏 ({_hotkeyToggle})";
         _detailPanelItem.Text = $"召喚 / 切換完整詳細面板 ({_hotkeyDetailPanel})";
+        _switchBuildItem.Text = $"切換出裝流派 ({_hotkeySwitchBuild})";
         _gameModeItem.Text = $"遊戲模式 HUD ({_hotkeyGameMode})";
         _hudInteractiveItem.Text = $"HUD 可觸碰與滾動 ({_hotkeyHudInteractive})";
         _scanAugmentsItem.Text = $"掃描增幅裝置 ({_hotkeyAugmentScan})";
-        _hudOverlay.SetHotkeyLabels(_hotkeyHudInteractive, _hotkeyAugmentScan, _hotkeyDetailPanel);
-        _trayIcon.Text = $"ARAM Helper — {_hotkeyToggle} 顯隱 | {_hotkeyDetailPanel} 詳情 | {_hotkeyAugmentScan} 掃增幅";
+        _hudOverlay.SetHotkeyLabels(_hotkeyHudInteractive, _hotkeyAugmentScan, _hotkeyDetailPanel, _hotkeySwitchBuild);
+        _trayIcon.Text = $"ARAM Helper — {_hotkeyToggle} 顯隱 | {_hotkeyDetailPanel} 詳情 | {_hotkeySwitchBuild} 換流派";
     }
 
     private async Task ToggleDetailPanelAsync()
@@ -1237,7 +1192,8 @@ Remove-Item -Path ""{workDir}"" -Recurse -Force
         {
             try
             {
-                await Task.Delay(1500, ct);
+                int delayMs = _augmentScanner.LastDetectedHasCards ? 1400 : 3000;
+                await Task.Delay(delayMs, ct);
                 if (_autoDetectAugments && _currentPhase == "InProgress")
                 {
                     await _augmentScanner.ScanScreenAsync(isAuto: true, ct);
@@ -1320,6 +1276,7 @@ Remove-Item -Path ""{workDir}"" -Recurse -Force
             string hk3 = s.TryGetProperty("hudInteractiveHotkey", out var hk3El) ? hk3El.GetString() ?? "F2" : "F2";
             string hk4 = s.TryGetProperty("augmentScanHotkey", out var hk4El) ? hk4El.GetString() ?? "F3" : "F3";
             string hk5 = s.TryGetProperty("detailPanelHotkey", out var hk5El) ? hk5El.GetString() ?? "F4" : "F4";
+            string hk6 = s.TryGetProperty("switchBuildHotkey", out var hk6El) ? hk6El.GetString() ?? "F5" : "F5";
 
             RunOnUi(() =>
             {
@@ -1338,13 +1295,14 @@ Remove-Item -Path ""{workDir}"" -Recurse -Force
                 _gameModeItem.Checked = gm;
                 _hudInteractiveItem.Checked = hi;
 
-                if (hk1 != _hotkeyToggle || hk2 != _hotkeyGameMode || hk3 != _hotkeyHudInteractive || hk4 != _hotkeyAugmentScan || hk5 != _hotkeyDetailPanel)
+                if (hk1 != _hotkeyToggle || hk2 != _hotkeyGameMode || hk3 != _hotkeyHudInteractive || hk4 != _hotkeyAugmentScan || hk5 != _hotkeyDetailPanel || hk6 != _hotkeySwitchBuild)
                 {
                     _hotkeyToggle = hk1;
                     _hotkeyGameMode = hk2;
                     _hotkeyHudInteractive = hk3;
                     _hotkeyAugmentScan = hk4;
                     _hotkeyDetailPanel = hk5;
+                    _hotkeySwitchBuild = hk6;
                     ApplyUpdatedHotkeys();
                 }
 

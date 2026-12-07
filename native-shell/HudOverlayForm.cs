@@ -270,6 +270,7 @@ internal sealed class HudOverlayForm : Form
     public event Action? LockRequested;
     public event Action? ExitGameModeRequested;
     public event Action? ScanAugmentsRequested;
+    public event Action? SwitchVariantRequested;
 
     private readonly Panel _headerPanel;
     private readonly Label _modeBadgeLabel;
@@ -278,6 +279,9 @@ internal sealed class HudOverlayForm : Form
     private readonly Button _lockBtn;
     private readonly Button _exitBtn;
     private readonly Label _alertLabel;
+    private readonly Panel _variantBar;
+    private readonly Label _variantLabel;
+    private readonly Button _switchVariantBtn;
     private readonly Panel _augmentPanel;
     private readonly Label _augmentSummaryLabel;
     private readonly TableLayoutPanel _augmentCardsGrid;
@@ -288,6 +292,7 @@ internal sealed class HudOverlayForm : Form
     private string _gameModeHotkey = "Alt+H";
     private string _hudInteractiveHotkey = "F2";
     private string _augmentScanHotkey = "F3";
+    private string _switchBuildHotkey = "F5";
     private string _lastRowsSig = "";
     private string _lastItemsSig = "";
     private string _lastAugSig = "";
@@ -304,7 +309,7 @@ internal sealed class HudOverlayForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        Size = new Size(354, 320);
+        Size = new Size(354, 344);
         BackColor = Color.FromArgb(11, 17, 26);
         DoubleBuffered = true;
         Opacity = 0.88;
@@ -414,6 +419,41 @@ internal sealed class HudOverlayForm : Form
             Text = "待機中 · 進入 ARAM 自動更新敵我出裝",
         };
 
+        _variantBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 24,
+            BackColor = Color.FromArgb(16, 25, 38),
+            Padding = new Padding(8, 2, 6, 2),
+            Visible = false,
+        };
+
+        _variantLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            Font = new Font("Microsoft JhengHei UI", 7.6f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(182, 204, 228),
+            TextAlign = ContentAlignment.MiddleLeft,
+            Text = "流派：預設推薦",
+        };
+
+        _switchVariantBtn = new Button
+        {
+            Dock = DockStyle.Right,
+            Width = 74,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(24, 38, 56),
+            ForeColor = Color.FromArgb(245, 196, 81),
+            Font = new Font("Microsoft JhengHei UI", 7.2f, FontStyle.Bold),
+            Text = "F5 換流派",
+            TabStop = false,
+        };
+        _switchVariantBtn.FlatAppearance.BorderColor = Color.FromArgb(140, 110, 48);
+        _switchVariantBtn.Click += (_, _) => SwitchVariantRequested?.Invoke();
+
+        _variantBar.Controls.Add(_variantLabel);
+        _variantBar.Controls.Add(_switchVariantBtn);
+
         _augmentPanel = new Panel
         {
             Dock = DockStyle.Top,
@@ -483,6 +523,7 @@ internal sealed class HudOverlayForm : Form
         Controls.Add(_scrollPanel);
         Controls.Add(_itemStrip);
         Controls.Add(_augmentPanel);
+        Controls.Add(_variantBar);
         Controls.Add(_alertLabel);
         Controls.Add(_headerPanel);
 
@@ -513,11 +554,12 @@ internal sealed class HudOverlayForm : Form
 
     protected override bool ShowWithoutActivation => !_interactive;
 
-    public void SetHotkeyLabels(string hudInteractiveHotkey, string augmentScanHotkey, string? detailPanelHotkey = null)
+    public void SetHotkeyLabels(string hudInteractiveHotkey, string augmentScanHotkey, string? detailPanelHotkey = null, string? switchBuildHotkey = null)
     {
         _hudInteractiveHotkey = string.IsNullOrWhiteSpace(hudInteractiveHotkey) ? "F2" : hudInteractiveHotkey;
         _augmentScanHotkey = string.IsNullOrWhiteSpace(augmentScanHotkey) ? "F3" : augmentScanHotkey;
         if (!string.IsNullOrWhiteSpace(detailPanelHotkey)) _gameModeHotkey = detailPanelHotkey;
+        if (!string.IsNullOrWhiteSpace(switchBuildHotkey)) _switchBuildHotkey = switchBuildHotkey;
         RefreshHeaderBadge();
     }
 
@@ -540,6 +582,7 @@ internal sealed class HudOverlayForm : Form
         _scanBtn.Visible = _interactive;
         _lockBtn.Visible = _interactive;
         _exitBtn.Visible = _interactive;
+        _switchVariantBtn.Text = $"{_switchBuildHotkey} 換流派";
     }
 
     public void SetInteractive(bool interactive)
@@ -575,7 +618,11 @@ internal sealed class HudOverlayForm : Form
 
     public void ApplyOpacity(double opacity)
     {
-        Opacity = Math.Clamp(opacity, 0.45, 1.0);
+        double clamped = Math.Clamp(opacity, 0.45, 1.0);
+        if (Math.Abs(Opacity - clamped) > 0.005)
+        {
+            Opacity = clamped;
+        }
     }
 
     private static int ReadJsonInt(JsonElement obj, string propertyName, int fallback = 0)
@@ -603,6 +650,8 @@ internal sealed class HudOverlayForm : Form
             var rows = new List<HudDetailRow>();
             string heroTitle = "ARAM HUD";
             string alertLine = statusMsg;
+            string variantLine = "";
+            bool canSwitchVariant = false;
 
             if (root.TryGetProperty("inGame", out var ig) && ig.ValueKind == JsonValueKind.Object)
             {
@@ -611,6 +660,7 @@ internal sealed class HudOverlayForm : Form
                     : "";
                 int gold = ReadJsonInt(ig, "currentGold");
                 heroTitle = $"{champName} · {gold}G";
+                (variantLine, canSwitchVariant) = BuildVariantLine(ig);
 
                 if (ig.TryGetProperty("threats", out var threats))
                 {
@@ -686,6 +736,7 @@ internal sealed class HudOverlayForm : Form
                     ? cnEl.GetString() ?? ""
                     : "";
                 heroTitle = $"{champName} · 選角";
+                (variantLine, canSwitchVariant) = BuildVariantLine(cs);
 
                 if (cs.TryGetProperty("teamComp", out var tc) &&
                     tc.TryGetProperty("warningsZh", out var wEl) &&
@@ -746,6 +797,11 @@ internal sealed class HudOverlayForm : Form
             string nextAlert = string.IsNullOrWhiteSpace(alertLine) ? "ARAM 助手就緒" : alertLine;
             if (_alertLabel.Text != nextAlert) _alertLabel.Text = nextAlert;
 
+            bool showVariantBar = !string.IsNullOrWhiteSpace(variantLine);
+            if (_variantBar.Visible != showVariantBar) _variantBar.Visible = showVariantBar;
+            if (showVariantBar && _variantLabel.Text != variantLine) _variantLabel.Text = variantLine;
+            if (_switchVariantBtn.Visible != canSwitchVariant) _switchVariantBtn.Visible = canSwitchVariant;
+
             RenderAugmentSection(root);
 
             string itemsSig = string.Join("|", tiles.Select(t => $"{t.NameZh}:{t.IsOwned}:{t.IsNextBuy}:{t.IsCounter}"));
@@ -775,20 +831,21 @@ internal sealed class HudOverlayForm : Form
 
     private void RenderAugmentSection(JsonElement root)
     {
+        int targetBaseHeight = _variantBar.Visible ? 344 : 320;
         if (!root.TryGetProperty("augmentRecommendation", out var augRec) ||
             augRec.ValueKind != JsonValueKind.Object ||
             !augRec.TryGetProperty("choices", out var choices) ||
             choices.ValueKind != JsonValueKind.Array ||
             choices.GetArrayLength() == 0)
         {
-            if (_augmentPanel.Visible)
+            if (_augmentPanel.Visible || Height != targetBaseHeight)
             {
                 _lastAugSig = "";
                 _augmentPanel.Visible = false;
-                if (Width != 354 || Height != 320)
+                if (Width != 354 || Height != targetBaseHeight)
                 {
                     Width = 354;
-                    Height = 320;
+                    Height = targetBaseHeight;
                     RefreshHeaderBadge();
                 }
             }
@@ -893,13 +950,65 @@ internal sealed class HudOverlayForm : Form
 
         _augmentCardsGrid.ResumeLayout();
 
-        if (!_augmentPanel.Visible || Width != targetWidth || Height != 434)
+        int targetExpandedHeight = _variantBar.Visible ? 458 : 434;
+        if (!_augmentPanel.Visible || Width != targetWidth || Height != targetExpandedHeight)
         {
             _augmentPanel.Visible = true;
             Width = targetWidth;
-            Height = 434;
+            Height = targetExpandedHeight;
             RefreshHeaderBadge();
         }
+    }
+
+    private static (string text, bool canSwitch) BuildVariantLine(JsonElement holder)
+    {
+        string activeId = holder.TryGetProperty("activeVariantId", out var av) ? av.GetString() ?? "" : "";
+        string label = "";
+        int idx = 0;
+        int count = 0;
+
+        if (holder.TryGetProperty("variants", out var vars) && vars.ValueKind == JsonValueKind.Array)
+        {
+            count = vars.GetArrayLength();
+            int i = 0;
+            foreach (var v in vars.EnumerateArray())
+            {
+                string id = v.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+                if (id == activeId || i == 0)
+                {
+                    label = v.TryGetProperty("labelZh", out var lbEl) ? lbEl.GetString() ?? "" : "";
+                    if (id == activeId) idx = i;
+                }
+                i++;
+            }
+        }
+
+        string questTag = "";
+        if (holder.TryGetProperty("activeQuests", out var qs) && qs.ValueKind == JsonValueKind.Array && qs.GetArrayLength() > 0)
+        {
+            var names = new List<string>();
+            foreach (var q in qs.EnumerateArray())
+            {
+                string qName = q.TryGetProperty("labelZh", out var qn) ? qn.GetString() ?? "" : "";
+                bool done = q.TryGetProperty("completed", out var dc) && dc.GetBoolean();
+                if (!string.IsNullOrWhiteSpace(qName))
+                {
+                    names.Add(done ? $"{qName}✓" : qName);
+                }
+            }
+            if (names.Count > 0)
+            {
+                questTag = " · ✦" + string.Join("/", names);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return (questTag.TrimStart(' ', '·'), false);
+        }
+
+        string indexStr = count > 1 ? $" ({idx + 1}/{count})" : "";
+        return ($"流派：{label}{indexStr}{questTag}", count > 1);
     }
 
     private static HudItemTile ParseTile(JsonElement el) => new()

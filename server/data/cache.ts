@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hudInteractiveHotkey: "F2",
   augmentScanHotkey: "F3",
   detailPanelHotkey: "F4",
+  switchBuildHotkey: "F5",
   autoDetectAugments: true,
   autostart: false,
   alwaysOnTop: false,
@@ -155,6 +156,10 @@ function normalizeSettings(raw: unknown): AppSettings {
       typeof obj.detailPanelHotkey === "string" && obj.detailPanelHotkey.trim().length > 0
         ? obj.detailPanelHotkey.trim()
         : DEFAULT_SETTINGS.detailPanelHotkey,
+    switchBuildHotkey:
+      typeof obj.switchBuildHotkey === "string" && obj.switchBuildHotkey.trim().length > 0
+        ? obj.switchBuildHotkey.trim()
+        : DEFAULT_SETTINGS.switchBuildHotkey,
     autoDetectAugments:
       typeof obj.autoDetectAugments === "boolean"
         ? obj.autoDetectAugments

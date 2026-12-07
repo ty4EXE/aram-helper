@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hudInteractiveHotkey: "F2",
   augmentScanHotkey: "F3",
   detailPanelHotkey: "F4",
+  switchBuildHotkey: "F5",
   autoDetectAugments: true,
   autostart: false,
   alwaysOnTop: false,
@@ -125,10 +126,51 @@ export function syncItemSet(payload?: {
   });
 }
 
+export interface BuildQuestOption {
+  id: string;
+  labelZh: string;
+  keywords: string[];
+}
+
+export const BUILD_QUEST_OPTIONS: BuildQuestOption[] = [
+  { id: "ultra-hydra", labelZh: "究極九頭蛇", keywords: ["quest_ultrahydra", "究極九頭蛇"] },
+  { id: "wooglet", labelZh: "烏莉特的法帽", keywords: ["woogletswitchcap", "烏莉特的法帽"] },
+  { id: "void-immolation", labelZh: "伊卡西亞殞落", keywords: ["voidimmolation", "伊卡西亞殞落", "虛空獻祭"] },
+  { id: "steel-your-heart", labelZh: "心鋼起來", keywords: ["steelyourheart", "心鋼起來"] },
+];
+
+export function matchBuildQuestId(apiName?: string, nameZh?: string): string | null {
+  const api = (apiName ?? "").toLowerCase();
+  const name = nameZh ?? "";
+  for (const q of BUILD_QUEST_OPTIONS) {
+    if (q.keywords.some((k) => api.includes(k) || name.includes(k))) {
+      return q.id;
+    }
+  }
+  return null;
+}
+
 export function selectVariant(variantId: string): Promise<ApiActionResult> {
   return requestJson<ApiActionResult>("/api/select-variant", {
     method: "POST",
     body: JSON.stringify({ variantId }),
+  });
+}
+
+export function cycleVariant(): Promise<ApiActionResult> {
+  return requestJson<ApiActionResult>("/api/cycle-variant", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function toggleBuildQuest(
+  questId: string,
+  enabled?: boolean
+): Promise<ApiActionResult> {
+  return requestJson<ApiActionResult>("/api/quests/toggle", {
+    method: "POST",
+    body: JSON.stringify(enabled === undefined ? { questId } : { questId, enabled }),
   });
 }
 

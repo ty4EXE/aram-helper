@@ -10,7 +10,8 @@ type HotkeyField =
   | "gameModeHotkey"
   | "hudInteractiveHotkey"
   | "augmentScanHotkey"
-  | "detailPanelHotkey";
+  | "detailPanelHotkey"
+  | "switchBuildHotkey";
 
 function formatKeyEventToHotkey(e: KeyboardEvent): string | null {
   if (
@@ -207,6 +208,7 @@ export function SettingsDrawer({
     hudInteractiveHotkey: settings.hudInteractiveHotkey || "F2",
     augmentScanHotkey: settings.augmentScanHotkey || "F3",
     detailPanelHotkey: settings.detailPanelHotkey || "F4",
+    switchBuildHotkey: settings.switchBuildHotkey || "F5",
   };
 
   return (
@@ -253,6 +255,7 @@ export function SettingsDrawer({
                     hudInteractiveHotkey: "F2",
                     augmentScanHotkey: "F3",
                     detailPanelHotkey: "F4",
+                    switchBuildHotkey: "F5",
                   });
                 }}
               >
@@ -322,6 +325,20 @@ export function SettingsDrawer({
                 hint="隨時一鍵拉出 1600×980 戰況詳情視窗（預設 F4）"
                 field="detailPanelHotkey"
                 value={allHotkeys.detailPanelHotkey}
+                recordingField={recordingField}
+                allHotkeys={allHotkeys}
+                onStartRecord={setRecordingField}
+                onCancelRecord={() => setRecordingField(null)}
+                onSaveHotkey={(f, k) => {
+                  setRecordingField(null);
+                  onUpdateSetting({ [f]: k });
+                }}
+              />
+              <HotkeyRecorderRow
+                label="切換出裝流派（AD / AP / 坦）"
+                hint="遊戲模式 HUD 與詳細面板即時輪流切換不同出裝流派（預設 F5）"
+                field="switchBuildHotkey"
+                value={allHotkeys.switchBuildHotkey}
                 recordingField={recordingField}
                 allHotkeys={allHotkeys}
                 onStartRecord={setRecordingField}

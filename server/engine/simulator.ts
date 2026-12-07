@@ -147,7 +147,8 @@ export async function getSimulatedInGame(
   staticData: StaticDataStore,
   getBalance: (id: number) => AramBalanceMod | null,
   getOpgg?: MaybeAsyncOpggGetter,
-  preferredVariantId?: string | null
+  preferredVariantId?: string | null,
+  activeQuestIds?: string[]
 ): Promise<InGameRecommendation> {
   const opggData = await resolveOpggSafely(145, getOpgg);
   return buildInGameRecommendation({
@@ -167,5 +168,6 @@ export async function getSimulatedInGame(
     getBalance: wrapBalanceGetter(getBalance),
     opggData,
     preferredVariantId: preferredVariantId ?? null,
+    activeQuestIds: activeQuestIds ?? [],
   });
 }

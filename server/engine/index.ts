@@ -26,6 +26,14 @@ export {
 } from "./matchup.js";
 
 export {
+  BUILD_QUEST_SPECS,
+  findBuildQuestSpecByAugment,
+  getQuestIngredientsForStyle,
+  resolveActiveBuildQuests,
+  type BuildQuestSpec,
+} from "./quests.js";
+
+export {
   buildRiotItemSet,
   type RiotItemSet,
   type RiotItemSetBlock,

@@ -1,11 +1,14 @@
 import type { InGameRecommendation, RecommendedItem } from "../../shared/types";
+import { BUILD_QUEST_OPTIONS } from "../api";
 import { formatAramBalancePills, VariantTabs } from "./ChampSelectView";
 import { ItemSlot } from "./ItemSlot";
 
 interface InGameViewProps {
   data: InGameRecommendation;
   augmentScanHotkey: string;
+  switchBuildHotkey: string;
   onSelectVariant: (variantId: string) => void;
+  onToggleQuest: (questId: string) => void;
   onScanAugments: () => void;
   onSimulateAugments: () => void;
 }
@@ -59,10 +62,13 @@ function DetailedItemRow({ item }: { item: RecommendedItem }) {
 export function InGameView({
   data,
   augmentScanHotkey,
+  switchBuildHotkey,
   onSelectVariant,
+  onToggleQuest,
   onScanAugments,
   onSimulateAugments,
 }: InGameViewProps) {
+  const activeQuestMap = new Map(data.activeQuests.map((q) => [q.id, q]));
   const balancePills = formatAramBalancePills(data.balance);
   const threatMeters = [
     { key: "AP", label: "AP 威脅", value: data.threats.apThreat },
@@ -114,11 +120,18 @@ export function InGameView({
         </section>
 
         <div className="ingame-controls-bar">
-          <VariantTabs
-            variants={data.variants}
-            activeVariantId={data.activeVariantId}
-            onSelectVariant={onSelectVariant}
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: "1 1 auto" }}>
+            <VariantTabs
+              variants={data.variants}
+              activeVariantId={data.activeVariantId}
+              onSelectVariant={onSelectVariant}
+            />
+            {data.variants.length > 1 && (
+              <span className="hotkey-kbd" title="快捷鍵切換不同出裝流派">
+                {switchBuildHotkey} 換流派
+              </span>
+            )}
+          </div>
 
           <div className="aug-quick-strip">
             <button
@@ -237,7 +250,29 @@ export function InGameView({
         <section className="hx-card">
           <div className="hx-card-title">
             <span>動態針對出裝（含鞋子）</span>
-            <span className="hx-subtitle">依敵方裝備自動調整</span>
+            <span className="hx-subtitle">依敵方裝備與任務即時調整</span>
+          </div>
+
+          <div className="quest-pill-strip" aria-label="任務合成切換">
+            <span className="quest-strip-label">任務融合：</span>
+            {BUILD_QUEST_OPTIONS.map((q) => {
+              const active = activeQuestMap.get(q.id);
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  className={`quest-pill-btn ${active ? (active.completed ? "completed" : "active") : ""}`}
+                  onClick={() => onToggleQuest(q.id)}
+                  title={
+                    active?.completed
+                      ? `${q.labelZh}已融合完成（自動偵測）`
+                      : `點擊切換「${q.labelZh}」多件合成優先出裝順序`
+                  }
+                >
+                  {active?.completed ? `✓ ${q.labelZh}` : active ? `✦ ${q.labelZh}` : q.labelZh}
+                </button>
+              );
+            })}
           </div>
 
           <div className="items-list-detailed">

@@ -1,4 +1,5 @@
 import type {
+  ActiveBuildQuest,
   AramBalanceMod,
   BuildStyleTag,
   EnemyPlayerAnalysis,
@@ -15,6 +16,7 @@ import {
   classifyChampionRole,
   resolveChampionStatic,
 } from "./flexBuilds.js";
+import { resolveActiveBuildQuests } from "./quests.js";
 
 // Baseline champion trait sets for threat analysis
 const HEALER_CHAMPS = new Set<number>([
@@ -285,7 +287,8 @@ function hasItemOrVariant(
     ownedSet.has(120000 + itemId) ||
     ownedSet.has(220000 + itemId) ||
     ownedSet.has(320000 + itemId) ||
-    ownedSet.has(440000 + itemId)
+    ownedSet.has(440000 + itemId) ||
+    ownedSet.has(770000 + itemId)
   ) {
     return true;
   }
@@ -315,9 +318,11 @@ function isCompletedItemOwned(
 
 function pickFirstLegalItem(
   candidates: number[],
-  staticData: StaticDataStore
+  staticData: StaticDataStore,
+  excludedIds?: Set<number>
 ): number | null {
   for (const id of candidates) {
+    if (excludedIds?.has(id)) continue;
     const staticItem = staticData.itemsById.get(id);
     if (staticItem && !staticItem.isAramLegal) {
       continue;
@@ -333,6 +338,7 @@ interface BuildSlotEntry {
   reasonZh: string;
   isCounter: boolean;
   threatTag: string | null;
+  isQuestPinned?: boolean;
 }
 
 interface CounterSpec {
@@ -376,9 +382,13 @@ function injectCounterItem(
     return;
   }
 
-  // Otherwise replace the last non-counter, unowned item in slots 3-6 (indices 5 down to 2)
+  // Otherwise replace the last non-counter, non-quest, unowned item in slots 3-6 (indices 5 down to 2)
   for (let i = slots.length - 1; i >= 2; i--) {
-    if (!slots[i].isCounter && !isCompletedItemOwned(slots[i].itemId, ownedSet, staticData)) {
+    if (
+      !slots[i].isCounter &&
+      !slots[i].isQuestPinned &&
+      !isCompletedItemOwned(slots[i].itemId, ownedSet, staticData)
+    ) {
       slots[i] = {
         itemId: spec.itemId,
         slotLabel: `針對 ${i + 1}`,
@@ -434,13 +444,40 @@ function adaptItemsForMatchup(
   styleTag: BuildStyleTag,
   threats: EnemyThreatProfile,
   ownedSet: Set<number>,
-  staticData: StaticDataStore
+  staticData: StaticDataStore,
+  questCtx?: {
+    consumedIds: Set<number>;
+    prioritizedEntries: Array<{
+      itemId: number;
+      questLabelZh: string;
+      isMergedResult: boolean;
+      isOwned: boolean;
+    }>;
+  }
 ): BuildSlotEntry[] {
   const slots: BuildSlotEntry[] = [];
+  const consumedIds = questCtx?.consumedIds ?? new Set<number>();
+
+  for (const q of questCtx?.prioritizedEntries ?? []) {
+    if (slots.length >= 6) break;
+    if (slots.some((s) => s.itemId === q.itemId)) continue;
+    slots.push({
+      itemId: q.itemId,
+      slotLabel: q.isMergedResult ? "融合完成" : "任務合成",
+      reasonZh: q.isMergedResult
+        ? `${q.questLabelZh} 已融合完成，騰出格子自動補後續神裝`
+        : `${q.questLabelZh} 融合材料，優先合齊加速任務完成`,
+      isCounter: false,
+      threatTag: q.questLabelZh,
+      isQuestPinned: true,
+    });
+  }
+
   const candidatePool = [...coreIds, ...situationalIds];
 
   for (const id of candidatePool) {
     if (slots.length >= 6) break;
+    if (consumedIds.has(id)) continue;
     const staticItem = staticData.itemsById.get(id);
     if (staticItem && !staticItem.isAramLegal) continue;
     if (slots.some((s) => s.itemId === id || sharesUniquenessGroup(s.itemId, id))) {
@@ -593,7 +630,7 @@ function adaptItemsForMatchup(
           ? [6333, 3143, 3026]
           : [3143, 3075];
 
-    const armorId = pickFirstLegalItem(armorCandidates, staticData);
+    const armorId = pickFirstLegalItem(armorCandidates, staticData, consumedIds);
     if (armorId) {
       injectCounterItem(
         slots,
@@ -623,6 +660,7 @@ function adaptItemsForMatchup(
   // Top up back to 6 if any duplicate was stripped
   for (const id of [...coreIds, ...situationalIds]) {
     if (sanitized.length >= 6) break;
+    if (consumedIds.has(id)) continue;
     const staticItem = staticData.itemsById.get(id);
     if (staticItem && !staticItem.isAramLegal) continue;
     if (sanitized.some((s) => s.itemId === id || sharesUniquenessGroup(s.itemId, id))) {
@@ -651,6 +689,7 @@ export interface InGameInput {
   getBalance: (id: number) => AramBalanceMod | null;
   opggData: OpggAramData;
   preferredVariantId?: string | null;
+  activeQuestIds?: string[];
 }
 
 export function buildInGameRecommendation(
@@ -667,6 +706,7 @@ export function buildInGameRecommendation(
     getBalance,
     opggData,
     preferredVariantId = null,
+    activeQuestIds = [],
   } = input;
 
   const champion = resolveChampionStatic(championId, staticData);
@@ -836,6 +876,18 @@ export function buildInGameRecommendation(
     if (itemName) ownedNames.add(itemName);
   }
 
+  const questResolution = resolveActiveBuildQuests({
+    manualQuestIds: activeQuestIds,
+    styleTag: activeVariant.styleTag,
+    ownedSet,
+    ownedNames,
+    staticData,
+  });
+  const activeQuests: ActiveBuildQuest[] = questResolution.activeQuests;
+  if (questResolution.questAlertsZh.length > 0) {
+    threats.alertsZh.unshift(...questResolution.questAlertsZh);
+  }
+
   const bootsChoice = selectAdaptedBoots(activeVariant.bootsId, threats, staticData);
   const bootsOwned = hasItemOrVariant(ownedSet, bootsChoice.bootsId, ownedNames, staticData);
   const boots: RecommendedItem =
@@ -865,7 +917,11 @@ export function buildInGameRecommendation(
     activeVariant.styleTag,
     threats,
     ownedSet,
-    staticData
+    staticData,
+    {
+      consumedIds: questResolution.consumedIngredientIds,
+      prioritizedEntries: questResolution.prioritizedEntries,
+    }
   );
 
   let nextBuyAssigned = false;
@@ -903,6 +959,7 @@ export function buildInGameRecommendation(
     currentGold,
     variants,
     activeVariantId: activeVariant.id,
+    activeQuests,
     boots,
     items,
     enemies,

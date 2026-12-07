@@ -223,12 +223,22 @@ export interface ChampSelectRecommendation {
   itemSetSyncMessage: string | null;
 }
 
+export interface ActiveBuildQuest {
+  id: string;
+  labelZh: string;
+  mergedItemId: number | null;
+  ingredientIds: number[];
+  completed: boolean;
+  autoDetected: boolean;
+}
+
 export interface InGameRecommendation {
   champion: ChampionStatic;
   balance: AramBalanceMod | null;
   currentGold: number;
   variants: BuildVariant[];
   activeVariantId: string;
+  activeQuests: ActiveBuildQuest[];
   boots: RecommendedItem;
   items: RecommendedItem[];
   enemies: EnemyPlayerAnalysis[];
@@ -288,6 +298,7 @@ export interface AppSettings {
   hudInteractiveHotkey: string;
   augmentScanHotkey: string;
   detailPanelHotkey: string;
+  switchBuildHotkey: string;
   autoDetectAugments: boolean;
   autostart: boolean;
   alwaysOnTop: boolean;

@@ -646,4 +646,83 @@ describe("ARAM Helper Tactics Engine", () => {
     expect(twice?.reasonZh).toContain("OP.GG T0");
     expect(jeweled?.tier).toBe("C");
   });
+
+  it("pivots build order immediately for Quest merge augments (UltraHydra / Wooglet) and expands Xin Zhao flex styles", () => {
+    const staticData = createMockStaticData();
+
+    // Xin Zhao has both AD Bruiser and AP On-Hit variants
+    const xinVariants = buildChampSelectRecommendation({
+      championId: 5,
+      teammateIds: [222, 110, 145, 54],
+      benchIds: [],
+      staticData,
+      getBalance: () => null,
+      opggData: makeFallbackOpgg(5),
+    });
+    expect(xinVariants.variants.some((v) => v.styleTag === "AD")).toBe(true);
+    expect(xinVariants.variants.some((v) => v.styleTag === "AP")).toBe(true);
+
+    // Pre-merge UltraHydra: manual toggle prioritizes 狂怒/泰坦/瀆神九頭蛇 right away
+    const hydraCollecting = buildInGameRecommendation({
+      championId: 5,
+      currentGold: 2200,
+      ownedItemIds: [3074],
+      allyIds: [222, 110, 145, 54],
+      enemies: [{ championId: 54, purchasedItemIds: [3068] }],
+      gameTimeSec: 500,
+      staticData,
+      getBalance: () => null,
+      opggData: makeFallbackOpgg(5),
+      activeQuestIds: ["ultra-hydra"],
+    });
+    expect(hydraCollecting.activeQuests[0]?.id).toBe("ultra-hydra");
+    expect(hydraCollecting.activeQuests[0]?.completed).toBe(false);
+    expect(hydraCollecting.items.slice(0, 3).map((i) => i.itemId)).toEqual([3074, 3748, 6698]);
+    expect(hydraCollecting.items[0]?.isOwned).toBe(true);
+    expect(hydraCollecting.items[1]?.itemId).toBe(3748);
+    expect(hydraCollecting.items[1]?.isNextBuy).toBe(true);
+
+    // Post-merge UltraHydra (owns 226668): keeps 226668 owned in Slot 1, removes 3074/3748/6698, and tops up Slots 2-6
+    const hydraMerged = buildInGameRecommendation({
+      championId: 5,
+      currentGold: 1800,
+      ownedItemIds: [226668, 3111],
+      allyIds: [222, 110, 145, 54],
+      enemies: [{ championId: 54, purchasedItemIds: [3068] }],
+      gameTimeSec: 900,
+      staticData,
+      getBalance: () => null,
+      opggData: makeFallbackOpgg(5),
+    });
+    expect(hydraMerged.activeQuests[0]?.id).toBe("ultra-hydra");
+    expect(hydraMerged.activeQuests[0]?.completed).toBe(true);
+    expect(hydraMerged.activeQuests[0]?.autoDetected).toBe(true);
+    expect(hydraMerged.items[0]?.itemId).toBe(226668);
+    expect(hydraMerged.items[0]?.isOwned).toBe(true);
+    expect(hydraMerged.items[1]?.isNextBuy).toBe(true);
+    const mergedIds = hydraMerged.items.map((i) => i.itemId);
+    expect(mergedIds).not.toContain(3074);
+    expect(mergedIds).not.toContain(3748);
+    expect(mergedIds).not.toContain(6698);
+    expect(hydraMerged.items).toHaveLength(6);
+
+    // Post-merge Wooglet's Witchcap (228002) excludes Deathcap (3089) & Zhonya (3157) even vs heavy AD
+    const woogletMerged = buildInGameRecommendation({
+      championId: 54,
+      currentGold: 1500,
+      ownedItemIds: [228002, 3020],
+      allyIds: [222, 110, 145, 5],
+      enemies: [{ championId: 222, purchasedItemIds: [6672, 3031] }],
+      gameTimeSec: 960,
+      staticData,
+      getBalance: () => null,
+      opggData: makeFallbackOpgg(54),
+      preferredVariantId: "ap-burst",
+    });
+    expect(woogletMerged.activeQuests[0]?.id).toBe("wooglet");
+    expect(woogletMerged.activeQuests[0]?.completed).toBe(true);
+    expect(woogletMerged.items[0]?.itemId).toBe(228002);
+    expect(woogletMerged.items.map((i) => i.itemId)).not.toContain(3089);
+    expect(woogletMerged.items.map((i) => i.itemId)).not.toContain(3157);
+  });
 });
